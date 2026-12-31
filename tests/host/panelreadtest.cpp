@@ -117,6 +117,80 @@ static bool pointer_samples() {
   return true;
 }
 
+// Replay a 120 Hz stream with a desktop swap per input, then per delivery.
+// With no cursor updates the desktop can be carrying the cursor itself.
+static bool desktop_motion(bool pad) {
+  PointerPacer pacer(120);
+  PointerPacer::Source source;
+  Input in{};
+  in.kind = pad ? Input::kTrackpad : Input::kPointer;
+  in.b = 1;
+  uint64_t now = 1'000'000, last = 0;
+  unsigned wakes = 0, samples = 0;
+  bool ordered = true;
+  uint32_t swaps = UINT32_MAX - 3;  // wrap while measuring the first interval
+  auto emit = [&](const Input& event) {
+    if (last != now) {
+      ++wakes;
+      ++swaps;
+      last = now;
+    }
+    ++samples;
+    if (pad && event.time_ns != samples * 8'333'000ull) ordered = false;
+  };
+  auto step = [&](bool cursor) {
+    now += 8'333;
+    in.time_ns += 8'333'000;
+    if (pacer.deadline(0) && pacer.deadline(0) <= now) pacer.flush(emit);
+    pacer.submit(source, in, now, emit, cursor ? now - 100 : 0, swaps);
+  };
+  for (int i = 0; i < 120; ++i) step(false);
+  if (wakes < 60 || wakes > 66) return false;
+  const unsigned before = wakes;
+  for (int i = 0; i < 120; ++i) step(true);
+  if (wakes != before + 120 || pacer.deadline(0)) return false;
+  return pad ? ordered && samples == 240 : samples == wakes;
+}
+
+static bool desktop_transitions() {
+  PointerPacer pacer(120);
+  PointerPacer::Source source;
+  std::vector<Input> sent;
+  auto emit = [&](const Input& event) { sent.push_back(event); };
+  Input in{};
+  in.kind = Input::kPointer;
+  in.b = 1;
+  uint64_t now = 1'000'000;
+  auto step = [&](uint32_t swaps) {
+    now += 8'333;
+    in.time_ns = now * 1000;
+    pacer.submit(source, in, now, emit, 0, swaps);
+  };
+  // A 60 Hz animation should not slow 120 Hz input.
+  for (unsigned i = 0; i < 120; ++i) step(i / 2);
+  if (sent.size() != 120) return false;
+  for (unsigned i = 0; i < 120; ++i) step(60 + i);
+  if (!pacer.deadline(0)) step(180);
+  if (!pacer.deadline(0)) return false;
+  const uint64_t pending = in.time_ns;
+  const size_t before = sent.size();
+  in.a = 1;
+  step(181);
+  if (sent.size() != before + 2 || sent[before].time_ns != pending || !sent.back().a) return false;
+  for (unsigned i = 0; i < 120; ++i) step(182 + i);
+  if (sent.size() != before + 122 || pacer.deadline(0)) return false;
+  in.a = 0;
+  step(302);
+  for (unsigned i = 0; i < 120; ++i) step(303 + i);
+  if (!pacer.deadline(0)) step(423);
+  if (!pacer.deadline(0)) return false;
+  pacer.flush(emit);
+  if (sent.back().time_ns != in.time_ns) return false;
+  const size_t stopped = sent.size();
+  for (unsigned i = 0; i < 120; ++i) step(423);
+  return sent.size() >= stopped + 112 && !pacer.deadline(0);
+}
+
 static bool shared_pointer() {
   PointerPacer pacer(30);
   PointerPacer::Source first, second;
@@ -165,6 +239,7 @@ static bool shared_pointer() {
 
 int main() {
   if (!pointer_samples() || !shared_pointer()) return 1;
+  if (!desktop_motion(false) || !desktop_motion(true) || !desktop_transitions()) return 1;
   std::vector<uint8_t> stream;
   std::vector<size_t> sizes;
   // Each record's length as the panel writes it, not as the reader computes it.

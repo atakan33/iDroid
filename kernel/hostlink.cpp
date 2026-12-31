@@ -181,6 +181,7 @@ uint32_t g_cursor_img_seq = 0;  // under g_lock
 uint32_t g_cursor_w = 0, g_cursor_h = 0;  // under g_lock
 std::vector<uint8_t> g_cursor_rgba;  // under g_lock
 uint32_t g_cursor_pos_seq = 0;  // under g_lock
+std::atomic<uint32_t> g_desktop_swaps{0};
 std::atomic<uint64_t> g_cursor_tick{0};  // last visible cursor update, monotonic microseconds
 uint32_t g_cursor_pos_hdr[3] = {};  // under g_lock
 uint32_t g_color_seq = 0;  // under g_lock; 0 until the display is given a colour matrix
@@ -413,8 +414,9 @@ void* touch_main(void* arg) {
     }
     const bool motion = in.kind == Input::kPointer || in.kind == Input::kTrackpad;
     std::lock_guard hold(input_lock);
-    const uint64_t tick = in.kind == Input::kPointer ? g_cursor_tick.load(std::memory_order_relaxed) : 0;
-    pointer.submit(source, in, motion ? now_us() : 0, emit, tick);
+    const uint64_t tick = motion ? g_cursor_tick.load(std::memory_order_relaxed) : 0;
+    const uint32_t swaps = motion ? g_desktop_swaps.load(std::memory_order_relaxed) : 0;
+    pointer.submit(source, in, motion ? now_us() : 0, emit, tick, swaps);
   }
   Input ended{};
   ended.kind = Input::kDisconnected;
@@ -2338,6 +2340,10 @@ void changed(bool shown_by_host) {
   if (shown_by_host) ++g_host_changes;
   pthread_cond_broadcast(&g_cond);
   pthread_mutex_unlock(&g_lock);
+}
+
+void desktop_swap() {
+  g_desktop_swaps.fetch_add(1, std::memory_order_relaxed);
 }
 
 void cursor_image(uint32_t width, uint32_t height, const uint8_t* rgba) {

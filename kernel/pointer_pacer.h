@@ -13,7 +13,7 @@ namespace idroid::hostlink {
 // timestamps. Flush before any transition, scroll, other input or disconnect.
 class PointerPacer {
  public:
-  explicit PointerPacer(int hz) : period_(1'000'000 / (hz > 0 ? hz : 60)) {}
+  explicit PointerPacer(int hz) : native_(1'000'000 / (hz > 0 ? hz : 60)), period_(native_) {}
 
   struct Source {
     bool active = false;
@@ -33,7 +33,8 @@ class PointerPacer {
   }
 
   template <class Emit>
-  void submit(Source& source, const Input& in, uint64_t now, Emit emit, uint64_t tick = 0) {
+  void submit(Source& source, const Input& in, uint64_t now, Emit emit, uint64_t tick = 0,
+              uint32_t swaps = 0) {
     const bool pointer = in.kind == Input::kPointer;
     // IOKit combines all button masks, and direct touches can fall back to
     // the trackpad. Flush before a second input source changes that state
@@ -68,6 +69,8 @@ class PointerPacer {
       next_ = 0;
       pad_ = pad;
     }
+    if (native_ < kFallbackPeriod)
+      pace_desktop(now, tick, swaps, hover || (pad && !source.buttons && !source.touch));
     if (move && tick) align(now, tick);
     // A small margin absorbs wakeup jitter at the panel's own rate. Anchor
     // to the previous deadline so it doesn't shorten successive intervals.
@@ -87,6 +90,30 @@ class PointerPacer {
   }
 
  private:
+  // Without a moving cursor layer WindowServer can redraw the desktop for
+  // each wake (#5972). Only slow down after sustained motion with more than
+  // 60 desktop swaps/s. Keep the lower rate while those redraws continue,
+  // allowing a missed frame, and restore panel rate on the first cursor tick.
+  static constexpr uint64_t kFallbackPeriod = 1'000'000 / 60;
+  void pace_desktop(uint64_t now, uint64_t tick, uint32_t swaps, bool eligible) {
+    constexpr uint64_t window = 50'000;  // three frames at 60 Hz
+    if (!eligible || !next_ || now > next_ + kFallbackPeriod || tick >= since_) {
+      since_ = now;
+      baseline_ = swaps;
+      if (period_ != native_) {
+        period_ = native_;
+        next_ = 0;
+      }
+    } else if (now - since_ >= window) {
+      const uint32_t frames = swaps - baseline_;
+      // Allow one extra swap at the boundary of the observation window.
+      const bool busy = period_ == native_ ? frames > 1 + (now - since_) / kFallbackPeriod : frames >= 2;
+      period_ = busy ? kFallbackPeriod : native_;
+      since_ = now;
+      baseline_ = swaps;
+    }
+  }
+
   // WindowServer samples the pointer on its own beat. When a faster
   // stream is already being coalesced, aim halfway between samples.
   // At panel rate, intervene only after missed beats near a deadline.
@@ -117,7 +144,9 @@ class PointerPacer {
   }
 
   static constexpr unsigned kCapacity = 8;
-  uint64_t period_, next_ = 0;
+  uint64_t native_, period_, next_ = 0;
+  uint64_t since_ = 0;
+  uint32_t baseline_ = 0;
   uint64_t last_ = 0, previous_ = 0;
   unsigned misses_ = 0;
   bool aligned_ = false;

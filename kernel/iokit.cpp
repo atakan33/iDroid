@@ -8195,6 +8195,8 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
             }
           }
           if (active_mask & kCursorLayer) update_cursor_layer(inband, ids[2], delta);
+          // A retained desktop ID on a cursor-only swap is not a redraw.
+          if ((active_mask & 1) && ids[1]) hostlink::desktop_swap();
           if (!mac || swap.surface || Composer::composes(swap) || !swap.waits.empty() || !swap.signals.empty()) {
             swap_end(std::move(swap));
           }

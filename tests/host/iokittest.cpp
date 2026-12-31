@@ -278,6 +278,7 @@ bool color_matrix(const float m[9], uint64_t generation) {
 }
 }  // namespace gpu
 
+static int g_desktop_swaps = 0;
 static int g_changed_calls = 0;       // the panel link's own pictures
 static int g_host_changed_calls = 0;  // changed(true)
 
@@ -350,6 +351,7 @@ void changed(bool shown_by_host) {
   ++g_changed_calls;
   if (g_changed_hook) g_changed_hook();
 }
+void desktop_swap() { ++g_desktop_swaps; }
 void cursor_image(uint32_t w, uint32_t h, const uint8_t* rgba) {
   ++g_cursor_rec.img_calls;
   g_cursor_rec.img_w = w;
@@ -4251,6 +4253,7 @@ int main() {
   const uint32_t move_ids[5] = {3, 7, 9, 0, 0};
   const int32_t c_dst2[4] = {120, 210, 128, 128};
   expect("SwapEnd cursor move with retained desktop ID", sendSwap(move_ids, c_dst2, 2), 0);
+  expect("only the desktop swap counted for pacing", g_desktop_swaps, 1);
   expect("cursor move did not re-present desktop", g_changed_calls, 1);
   expect("cursor move skipped unchanged image", g_cursor_rec.img_calls, 1);
   expect("cursor_pos updated x", g_cursor_rec.x, 120);
@@ -4279,6 +4282,7 @@ int main() {
 
   const uint32_t h_ids[5] = {5, 7, 0, 0, 0};
   expect("SwapEnd cursor hide", sendSwap(h_ids, zero_dst, 2), 0);
+  expect("combined swap counted for pacing, hide skipped", g_desktop_swaps, 2);
   expect("cursor hide did not re-present desktop", g_changed_calls, 2);
   expect("cursor hidden", g_cursor_rec.visible ? 1 : 0, 0);
   // Isolate the undrained queue. Each eventless desktop swap keeps one reference

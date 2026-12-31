@@ -325,6 +325,8 @@ void share_scanout(bool (*lock)(Picture*), void (*unlock)());
 // that takes those too reads it. The others get the link's next picture even if it is the last
 // one they were sent: they dropped that for the host's.
 void changed(bool shown_by_host = false);
+// macOS SwapEnd with an active desktop layer, for pointer pacing.
+void desktop_swap();
 void cursor_image(uint32_t width, uint32_t height, const uint8_t* rgba);
 // The display's colour matrix (IOMobileFramebufferSetMatrix: Night Shift, True Tone), row-major,
 // out = m · in on linear RGB. Clients that opt in get the latest, and it again on connecting.
