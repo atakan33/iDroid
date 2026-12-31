@@ -33,17 +33,27 @@ that parameter can still buffer pictures until another sample arrives.
 
 On the macOS 26B131 cache the app also accepts `--avc-decoder`,
 `--hevc-decoder`, `--vp9-decoder` and `--av1-decoder`. All are opt-in.
-The app checks the hardware component list before passing flags to the
-kernel. Software-only components such as Android's dav1d are excluded.
-Main 10 output needs Android 13+ and readable P010.
+Put the flags in the Mac's `files/mac/ikernel.args`, one per line, and
+start a fresh boot. The app checks the hardware component list before
+passing flags to the kernel. Software-only components such as Android's
+dav1d are excluded. Main 10 output needs Android 13+ and readable P010.
 
 macOS chooses a decoder in the client before starting a remote service.
 The first decompression session registers the requested factories in
 QuickTime Player, WebKit's GPU process, Photos and QuickLookUIService.
-WallpaperAerialsExtension only takes the HEVC path below. The bridge
-leaves file recognition and demuxing to the player. A player can reject
-an MP4 containing VP9 or AV1 before making any VideoToolbox call. Apps
-using a bundled decoder are unaffected.
+WallpaperAerialsExtension only takes the HEVC path below.
+
+For VLC, IINA and mpv installed as app bundles in `/Applications`, the
+first hardware support query can also trigger registration. For example,
+VLC can skip HEVC session creation altogether if the query fails. Enable
+VideoToolbox in the player and try H.264 and HEVC as the first movie in
+separate launches, with `--avc-decoder` and `--hevc-decoder` enabled.
+Check the player's decoder choice and the Android counts below. Helpers,
+renamed bundles and standalone command-line binaries are outside this list.
+
+The bridge leaves file recognition and demuxing to the player. A player
+can reject an MP4 containing VP9 or AV1 before making any VideoToolbox
+call. Players that decode entirely in software are unaffected.
 
 To check a boot, play a local movie with B frames in QuickTime, pause,
 resume and let it finish. Check `iDroidVideo` for the component, output

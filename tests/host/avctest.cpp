@@ -70,6 +70,17 @@ void test_mac_codecs_and_is_service() {
   check(mac_codecs("/System/Library/Frameworks/QuickLookUI.framework/Versions/A/XPCServices/"
                    "QuickLookUIService.xpc/Contents/MacOS/QuickLookUIService") == kVideo,
         "QuickLookUIService gets full video set");
+  for (const char* player : {"/Applications/VLC.app/Contents/MacOS/VLC",
+                             "/Applications/IINA.app/Contents/MacOS/IINA",
+                             "/Applications/mpv.app/Contents/MacOS/mpv"}) {
+    check(mac_codecs(player) == kVideo && is_service(player), player);
+  }
+  for (const char* other : {"/tmp/VLC.app/Contents/MacOS/VLC",
+                            "/Applications/VLC.app/Contents/MacOS/VLC-helper",
+                            "/Applications/IINA.app/Contents/MacOS/iina-cli",
+                            "/Applications/Other.app/Contents/MacOS/mpv"}) {
+    check(mac_codecs(other) == 0 && !is_service(other), other);
+  }
   check(mac_codecs("/usr/bin/true") == 0, "unrelated binary gets 0");
 
   check(is_service(kService), "videocodecd is a service");
@@ -86,6 +97,9 @@ void test_targets() {
         "iOS and macOS fingerprints are distinct");
   check(kTargets[0].factory != 0 && kTargets[0].hevc_factory != 0 && kTargets[0].create_session == 0,
         "iOS target provides built-in factories and no macOS hook");
+  check(!kTargets[0].hardware_query && kTargets[1].hardware_query &&
+            kTargets[1].hardware_query != kTargets[1].create_session,
+        "only the Mac has a separate hardware query entry");
   check(kTargets[1].factory == 0 && kTargets[1].hevc_factory == 0 && kTargets[1].create_session != 0,
         "macOS target provides create_session hook");
 }

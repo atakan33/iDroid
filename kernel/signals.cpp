@@ -1760,14 +1760,16 @@ bool probe_hit(ucontext_t* uc) {
   if (i == g_nprobes) return false;
 
   // VTRegisterVideoDecoderWithInfo(codec, info, factory) on iPhone, or the first
-  // VTDecompressionSessionCreateWithOptions entry on macOS. Two threads can trap
+  // hardware query or session creation on macOS. Two threads can trap
   // before either restores the instruction. Update each saved context before
   // retrying, even if the other thread owns the patching step.
-  bool redirect_mac_create = false;
+  uintptr_t mac_redirect = 0;
   bool redirect_ios_hevc = false;
   if (g_decoder_registration) {
     if (avc::active.create_session && m.pc == avc::active.create_session) {
-      redirect_mac_create = true;
+      mac_redirect = reinterpret_cast<uintptr_t>(&avc::mac_create_session);
+    } else if (avc::active.hardware_query && m.pc == avc::active.hardware_query) {
+      mac_redirect = reinterpret_cast<uintptr_t>(&avc::mac_hardware_query);
     } else if (!avc::active.create_session && m.pc == avc::active.registration) {
       if ((avc::requested & avc::kAvc) && m.regs[0] == 0x61766331 && m.regs[2] == avc::active.factory) {
         m.regs[2] = reinterpret_cast<uintptr_t>(&avc::create);
@@ -1781,7 +1783,7 @@ bool probe_hit(ucontext_t* uc) {
     }
   }
   auto apply_redirect = [&]() {
-    if (redirect_mac_create) m.pc = reinterpret_cast<uintptr_t>(&avc::mac_create_session);
+    if (mac_redirect) m.pc = mac_redirect;
     else if (redirect_ios_hevc) m.pc = reinterpret_cast<uintptr_t>(&avc::register_ios_hevc);
   };
   if (g_probe_busy.test_and_set(std::memory_order_acquire)) {
@@ -1793,7 +1795,15 @@ bool probe_hit(ucontext_t* uc) {
     Probe& p = g_probes[k];
     if (m.pc == p.addr && p.armed) {
       if (g_decoder_registration) {
-        if (redirect_mac_create) {
+        if (mac_redirect) {
+          // Retire both entry points before calling into VideoToolbox. A
+          // nested query during registration must not wait on itself.
+          for (int j = 0; j < g_nprobes; ++j) {
+            Probe& other = g_probes[j];
+            if (j == k || !other.armed) continue;
+            if (!poke(other.addr, other.orig)) return false;
+            other.armed = false;
+          }
           p.hits_left = 1;
           logf("ikernel: registering Android video decoder in %s", g_exe_path);
         } else if ((avc::registered.load(std::memory_order_acquire) | (redirect_ios_hevc ? avc::kHevc : 0u)) ==
@@ -2401,7 +2411,10 @@ static bool has_decoder_abi() {
     if (!t.mac && !(avc::requested & (avc::kAvc | avc::kHevc))) continue;
     unsigned codecs = avc::requested & avc::mac_codecs(g_exe_path);
     if (t.mac ? !codecs : strcmp(g_exe_path, avc::kService) != 0) continue;
-    for (uintptr_t pc : {t.registration, t.resolve, t.factory, t.hevc_factory, t.create_session}) {
+    // Some players (VLC for HEVC) never create a session after a negative
+    // hardware query. Keep the session-only trigger for system clients.
+    uintptr_t query = t.mac && avc::mac_player(g_exe_path) ? t.hardware_query : 0;
+    for (uintptr_t pc : {t.registration, t.resolve, t.factory, t.hevc_factory, t.create_session, query}) {
       if (!pc) continue;
       if (pc == t.factory && !(avc::requested & avc::kAvc)) continue;
       if (pc == t.hevc_factory && !(avc::requested & avc::kHevc)) continue;
@@ -2410,6 +2423,7 @@ static bool has_decoder_abi() {
       if (!memobj::region(pc, &r) || r.lo > pc || r.hi < pc + 8 || (r.prot & rx) != rx) return false;
     }
     avc::active = t;
+    avc::active.hardware_query = query;
     avc::active.mac_codecs = codecs;
     avc::active.aerial = t.mac && !strcmp(g_exe_path, avc::kMacAerial);
     avc::active.panel_width = iokit::g_panel_width;
@@ -2438,6 +2452,7 @@ void probes_enable(bool on) {
     g_probes_on = false;
     probe_add(avc::active.create_session ? avc::active.create_session : avc::active.registration,
               avc::active.create_session ? 1 : 32);
+    if (avc::active.hardware_query) probe_add(avc::active.hardware_query, 1);
     probes_arm();
   }
 }

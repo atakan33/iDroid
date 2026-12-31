@@ -439,6 +439,7 @@ bool handle_pool_write_fault(int, int, uint64_t, uint64_t) { return false; }
 
 namespace avc {
 int create(uint32_t, void*, void**) { return -1; }
+uint8_t mac_hardware_query(unsigned) { return 0; }
 int mac_create_session(void*, void*, void*, void*, void*, void*, void*) { return -1; }
 int register_ios_hevc(uint32_t, void*, void*) { return -1; }
 }  // namespace avc

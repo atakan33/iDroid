@@ -763,7 +763,7 @@ int register_ios_hevc(unsigned type, Ref info, void* original_factory) {
   return rc;
 }
 
-int mac_create_session(void* a0, void* a1, void* a2, void* a3, void* a4, void* a5, void* a6) {
+static void ensure_mac_decoders() {
   int expected = 0;
   if (mac_reg_state.compare_exchange_strong(expected, 1, std::memory_order_acq_rel, std::memory_order_acquire)) {
     register_mac_decoders();
@@ -771,6 +771,16 @@ int mac_create_session(void* a0, void* a1, void* a2, void* a3, void* a4, void* a
   } else {
     while (mac_reg_state.load(std::memory_order_acquire) != 2) asm volatile("yield");
   }
+}
+
+uint8_t mac_hardware_query(unsigned codec) {
+  ensure_mac_decoders();
+  // Let VideoToolbox report support, including for codecs we did not register.
+  return reinterpret_cast<uint8_t (*)(unsigned)>(active.hardware_query)(codec);
+}
+
+int mac_create_session(void* a0, void* a1, void* a2, void* a3, void* a4, void* a5, void* a6) {
+  ensure_mac_decoders();
   auto real_create =
       reinterpret_cast<int (*)(void*, void*, void*, void*, void*, void*, void*)>(active.create_session);
   return real_create(a0, a1, a2, a3, a4, a5, a6);

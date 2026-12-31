@@ -115,6 +115,34 @@ void test_device_paths() {
     assert(api.connect(codec) == static_cast<int>(codec));
 }
 
+void test_mac_registration(bool queryFirst) {
+  // A player may query HEVC before creating any session. Simulate a missing
+  // registration dependency and verify we still return the native answers.
+  static unsigned attempts;
+  attempts = 0;
+  mac_reg_state = 0;
+  active = {};
+  active.mac_codecs = kHevc;
+  active.resolve = reinterpret_cast<uintptr_t>(+[](Ref, const char* name) -> Ref {
+    if (!strcmp(name, "CFStringCreateWithCString")) ++attempts;
+    return nullptr;
+  });
+  active.hardware_query = reinterpret_cast<uintptr_t>(+[](unsigned codec) -> uint8_t {
+    assert(attempts == 1 && mac_reg_state == 2);
+    return codec == 0x61766331u;  // avc1 only
+  });
+  active.create_session = reinterpret_cast<uintptr_t>(+[](Ref, Ref, Ref, Ref, Ref, Ref, Ref) {
+    assert(attempts == 1 && mac_reg_state == 2);
+    return -12906;
+  });
+  auto session = [] { return mac_create_session(nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr); };
+  if (!queryFirst) assert(session() == -12906);
+  assert(!mac_hardware_query(0x68766331u));  // hvc1
+  assert(mac_hardware_query(0x61766331u));
+  if (queryFirst) assert(session() == -12906);
+  assert(attempts == 1 && registered == 0);
+}
+
 void test_eintr_and_short_io() {
   Video v{};
   g_active_video = &v;
@@ -236,6 +264,8 @@ int main() {
     seek(codec, true, Unmarked, 2);
   }
   test_device_paths();
+  test_mac_registration(true);
+  test_mac_registration(false);
   test_eintr_and_short_io();
   puts("ok packet seek after drain");
 }
