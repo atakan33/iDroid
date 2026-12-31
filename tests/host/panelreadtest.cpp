@@ -117,7 +117,7 @@ static bool pointer_samples() {
   return true;
 }
 
-// Replay a 120 Hz stream with a desktop swap per input, then per delivery.
+// Replay a 120 Hz stream with one desktop swap per delivery batch.
 // With no cursor updates the desktop can be carrying the cursor itself.
 static bool desktop_motion(bool pad) {
   PointerPacer pacer(120);
@@ -187,8 +187,23 @@ static bool desktop_transitions() {
   pacer.flush(emit);
   if (sent.back().time_ns != in.time_ns) return false;
   const size_t stopped = sent.size();
-  for (unsigned i = 0; i < 120; ++i) step(423);
-  return sent.size() >= stopped + 112 && !pacer.deadline(0);
+  // Recovery must also work while a 40 Hz animation keeps swapping.
+  for (unsigned i = 0; i < 120; ++i) step(423 + i / 3);
+  if (sent.size() < stopped + 108 || pacer.deadline(0)) return false;
+
+  // A 75 Hz external display produces only four swaps in the first
+  // observation window. The extra fraction of a frame must carry over.
+  pacer = PointerPacer(75);
+  source = {};
+  sent.clear();
+  for (unsigned i = 0; i < 750; ++i) {
+    now += 13'333;
+    in.time_ns = now * 1000;
+    if (pacer.deadline(0) && pacer.deadline(0) < now) pacer.flush(emit);
+    pacer.submit(source, in, now, emit, 0, static_cast<uint32_t>(sent.size()));
+  }
+  pacer.flush(emit);
+  return sent.size() >= 600 && sent.size() <= 605 && sent.back().time_ns == in.time_ns;
 }
 
 static bool shared_pointer() {

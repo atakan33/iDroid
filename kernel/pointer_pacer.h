@@ -105,10 +105,14 @@ class PointerPacer {
         next_ = 0;
       }
     } else if (now - since_ >= window) {
-      const uint32_t frames = swaps - baseline_;
-      // Allow one extra swap at the boundary of the observation window.
-      const bool busy = period_ == native_ ? frames > 1 + (now - since_) / kFallbackPeriod : frames >= 2;
-      period_ = busy ? kFallbackPeriod : native_;
+      const uint64_t frames = swaps - baseline_;  // unsigned counter can wrap
+      const uint64_t expected = (now - since_) / kFallbackPeriod;
+      // One frame either way can be a boundary effect. Keep measuring
+      // across that boundary so a sustained 75 Hz lead (or a 40 Hz
+      // animation after the burst) accumulates instead of being lost.
+      if (frames > expected + 1) period_ = kFallbackPeriod;
+      else if (frames + 1 < expected) period_ = native_;
+      else if (frames != expected) return;
       since_ = now;
       baseline_ = swaps;
     }
