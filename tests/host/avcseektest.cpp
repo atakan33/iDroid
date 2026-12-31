@@ -103,6 +103,18 @@ Size g_tx_pos = 0;
 const uint8_t g_rx_src[12] = {10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21};
 Size g_rx_pos = 0;
 
+void test_device_paths() {
+  Api api{};
+  api.open = [](const char* path, int flags) {
+    // A guest open cannot copy in any of ikernel's own string constants.
+    if (path == kDevice || path == kHevcDevice || path == kVp9Device || path == kAv1Device)
+      return -1;
+    return flags == 2 ? static_cast<int>(device_codec(path)) : -1;
+  };
+  for (unsigned codec : {kAvc, kHevc, kVp9, kAv1})
+    assert(api.connect(codec) == static_cast<int>(codec));
+}
+
 void test_eintr_and_short_io() {
   Video v{};
   g_active_video = &v;
@@ -223,6 +235,7 @@ int main() {
     seek(codec, true, Delta, 2);
     seek(codec, true, Unmarked, 2);
   }
+  test_device_paths();
   test_eintr_and_short_io();
   puts("ok packet seek after drain");
 }

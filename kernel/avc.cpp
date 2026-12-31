@@ -131,8 +131,17 @@ struct Api {
   }
 
   int connect(unsigned codec) const {
-    const char* path = codec == kVp9 ? kVp9Device : codec == kAv1 ? kAv1Device : codec == kHevc ? kHevcDevice : kDevice;
-    return open(path, 2);  // O_RDWR
+    // do_open copies the path from guest memory. This callback runs on
+    // the guest stack, but ikernel's string constants live outside it.
+    auto openDevice = [&](const auto& name) {
+      char path[sizeof name];
+      __builtin_memcpy(path, name, sizeof path);
+      return open(path, 2);  // O_RDWR
+    };
+    if (codec == kVp9) return openDevice(kVp9Device);
+    if (codec == kAv1) return openDevice(kAv1Device);
+    if (codec == kHevc) return openDevice(kHevcDevice);
+    return openDevice(kDevice);
   }
 };
 
