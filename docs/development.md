@@ -236,27 +236,25 @@ host scripts. To add a new patch to the shared cache:
   `su 0`); waits until guest process `NAME` exceeds `TICKS`, then captures a 3-second
   `simpleperf` CPU call-graph profile.
 
-### Checking for Spotlight retry loops in a Mac guest
+### Checking for Spotlight retries in a Mac guest
 
-Run `python3 scripts/macos_spotlight.py --seconds 20` **inside** the iDroid Mac
-with Python 3 installed. Leave the app idle. The script samples process CPU
-(100% is one core) and counts Core Spotlight submissions and IndexAgent
-connection errors by process in the last 20 seconds of the unified log.
-A dash means no comparable CPU samples. Counts depend on log retention.
-Submitted bytes include retries and do not measure disk writes. A few small
-requests at launch are common. Look for sustained high CPU and repeated large
-submissions with errors across samples.
+`fwprep` disables Spotlight services in the Mac guest. An idle app can still
+use a full CPU core retrying failed indexing requests, as seen with Microsoft
+Word 16.118 on macOS 27.2.1. Watch the app’s CPU usage in Activity Monitor
+while it sits idle for 20 seconds, then run these commands in the guest:
 
-On macOS 27.2.1 with the metadata server disabled, Office 16.118 can keep
-resubmitting recent files. For a confirmed loop, quit the affected app and run
-`python3 scripts/macos_spotlight.py --pause Word` (also Excel or PowerPoint).
-Reopen it and repeat the measurement. This opt-in workaround exchanges the
-app's existing `spotlightindexer` cache directory with a marker file so the
-recent file indexer cannot start. The original directory stays beside it as
-`spotlightindexer.idroid-backup`. Recent files will not be indexed by that
-component. Other Spotlight requests may still occur. Quit the app and run
-`python3 scripts/macos_spotlight.py --restore Word` to undo the exchange.
-Restore before updating Office, as later versions may handle the cache differently.
+```sh
+/usr/bin/mdutil -s /
+/usr/bin/log show --last 20s --style compact --predicate \
+  'subsystem == "com.apple.corespotlight" AND
+   (eventMessage CONTAINS "com.apple.spotlight.IndexAgent" OR
+    eventMessage BEGINSWITH "Submitting donation:")'
+```
+
+If `mdutil` reports that the Spotlight server is disabled, look for the same
+process repeatedly submitting large payloads and logging `Connection invalid`
+for IndexAgent while its CPU usage stays high. A few errors at launch alone
+do not indicate a retry loop.
 
 ## Capturing a system daemon's unified log (akd, AuthKit)
 
