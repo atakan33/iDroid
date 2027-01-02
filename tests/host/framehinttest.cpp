@@ -987,11 +987,33 @@ void test_guest_busy_app_at_session_limit() {
   for (int i = 0; i < 16; ++i) draw();
   check(fake.reports.back() == 6000000, "busy app still bounds guest work after the launch boost");
 
+  // A brief hide closes both sessions. A launch while hidden must wait
+  // for the first visible frame, which can still use the recent sample.
+  hint.set_showing(false);
+  const int creates = fake.creates;
+  const size_t reads = fake.runtime_reads.size();
+  fake.guests[532] = "Helper3";
+  fake.runtime[532] = 0;
+  hint.add_guest(532, false, true);
+  draw();
+  check(fake.creates == creates && fake.runtime_reads.size() == reads,
+        "a hidden launch neither reopens the session nor samples guest CPU");
+  hint.set_showing(true);
+  draw();
+  const auto resumed = fake.made.back();
+  const size_t sets = fake.set_to.size();
+  check(fake.creates == creates + 2 && resumed.size() == 31 &&
+            std::binary_search(resumed.begin(), resumed.end(), 500) &&
+            std::binary_search(resumed.begin(), resumed.end(), 532),
+        "a rebuilt session keeps the busy app and the newest launch");
+
   // An idle gap makes the old activity evidence stale.
   fake.now += 2100000000;
   hint.report(2000000, period);
-  check(holds(400) && holds(502) && holds(530) && holds(531) && !holds(500),
-        "a stale CPU sample no longer reserves a guest slot");
+  const auto& refreshed = fake.set_to.size() == sets ? resumed : fake.set_to.back();
+  std::vector<int32_t> expected = {400};
+  for (int tid = 503; tid <= 532; ++tid) expected.push_back(tid);
+  check(refreshed == expected, "a stale CPU sample no longer reserves a guest slot");
 }
 
 // A session the service holds to fewer threads than iOS named still follows them: the thread it
